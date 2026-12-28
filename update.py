@@ -108,14 +108,30 @@ def day(B, d):
         if n in H:
             H[n]['d'].append([iso, o, h, l, c, int(v)]); del H[n]['d'][:-130]
     F['stocks'] = sorted(new.values(), key=lambda r: -r[7]); F['hist'] = list(H.values())
-    try:
-        t = get(f'/content/indices/ind_close_all_{s}.csv')
-        X = {x['INDEX NAME'].lower(): num(x['CLOSING INDEX VALUE']) for x in rows(t) if x.get('CLOSING INDEX VALUE', '-') not in ('-', '')} if t else {}
-        for n, C in B['sec'].items():
-            if n.lower() in X: C.append([iso, X[n.lower()]]); del C[:-150]
-    except Exception as e:
-        print('index file skipped:', e)
-    M = F['market'][0]; M['asof'] = iso; M['index'] = B['sec'].get('Nifty MidSmallcap 400', M['index'])[-125:]
+    F['market'][0]['asof'] = iso; B['last'] = iso
+    return True
+
+
+def indices(B):
+    """Fills in index closes for any trading day a series is missing, then works out sector returns."""
+    plain = lambda s: ''.join(c for c in s.lower() if c.isalnum())
+    days = sorted({y[0] for n in ('RELIANCE', 'TCS', 'INFY') for y in B['cl'].get(n, [])})[-12:]
+    for iso in days:
+        lack = [n for n, C in B['sec'].items() if iso not in {y[0] for y in C}]
+        if not lack: continue
+        try:
+            t = get('/content/indices/ind_close_all_' + dt.date.fromisoformat(iso).strftime('%d%m%Y') + '.csv'); X = {}
+            for x in rows(t or 'x'):
+                try: X[plain(x['INDEX NAME'])] = num(x['CLOSING INDEX VALUE'])
+                except (KeyError, ValueError): pass
+            for n in lack:
+                if plain(n) in X:
+                    B['sec'][n] = sorted(B['sec'][n] + [[iso, X[plain(n)]]])[-150:]
+                else: print(iso, 'index not found:', n, [q for q in X if 'smallcap400' in q or '400' in q][:8])
+        except Exception as e:
+            print(iso, 'index file skipped:', e)
+    M = B['files']['market'][0]; d = dt.date.fromisoformat(B['last'])
+    M['index'] = B['sec'].get('Nifty MidSmallcap 400', M['index'])[-125:]
     out = []
     for z in M['sectors']:
         C = B['sec'].get(z[0]); r = [z[0]]
@@ -123,8 +139,7 @@ def day(B, d):
             p = [y[1] for y in C or [] if y[0] <= (d - dt.timedelta(days=n)).isoformat()]
             r.append(round((C[-1][1] / p[-1] - 1) * 100, 2) if p else None)
         out.append(r if C else z)
-    M['sectors'] = out; B['last'] = iso
-    return True
+    M['sectors'] = out
 
 
 def main():
@@ -142,6 +157,7 @@ def main():
         except Exception as e:
             failed = e; B = json.loads(snap); break
         d += dt.timedelta(days=1)
+    indices(B)
     iv, ct = seal(skey, gzip.compress(json.dumps(B, ensure_ascii=False, separators=(',', ':')).encode(), 9))
     open('data.enc', 'wb').write(iv + ct)
     F = {k + '.json': json.dumps(v, ensure_ascii=False, separators=(',', ':')) for k, v in B['files'].items()}
