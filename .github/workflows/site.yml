@@ -1,0 +1,46 @@
+name: Update prices and publish site
+on:
+  workflow_dispatch:
+  schedule:            # UTC. In India: 6:37 pm, 8:07 pm, 9:37 pm on weekdays
+    - cron: '7 13 * * 1-5'
+    - cron: '37 14 * * 1-5'
+    - cron: '7 16 * * 1-5'
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: site
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the latest locked data
+        run: |
+          if git fetch --depth 1 origin data 2>/dev/null; then git show FETCH_HEAD:data.enc > data.enc; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography==43.0.3
+      - name: Add new prices and lock the site
+        env:
+          SITE_KEY: ${{ secrets.SITE_KEY }}
+          SITE_USER: ${{ secrets.SITE_USER }}
+          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+        run: python update.py
+      - name: Save the locked data
+        run: |
+          mkdir /tmp/d && cp data.enc /tmp/d/ && cd /tmp/d && git init -q -b data && git add data.enc
+          git -c user.name=site-bot -c user.email=site-bot@users.noreply.github.com commit -qm "Locked data"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: pages
+        uses: actions/deploy-pages@v4
