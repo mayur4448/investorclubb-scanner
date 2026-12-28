@@ -51,6 +51,11 @@ def split_factor(prev, op):
     return near if abs(r / near - 1) < .12 else r
 
 
+def today():
+    if os.environ.get('TODAY'): return dt.date.fromisoformat(os.environ['TODAY'])
+    return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
+
+
 def day(B, d):
     """Adds one trading day. Returns False when there was no trading file."""
     s = d.strftime('%d%m%Y'); iso = d.isoformat()
@@ -58,8 +63,17 @@ def day(B, d):
     if t is None:
         return False
     R = [x for x in rows(t) if x.get('SERIES') in ('EQ', 'BE')]
-    if len(R) < 1000 or dt.datetime.strptime(R[0]['DATE1'], '%d-%b-%Y').date() != d:
-        raise RuntimeError('NSE price file looks wrong, so nothing was changed.')
+    got = None
+    try: got = dt.datetime.strptime(R[0]['DATE1'], '%d-%b-%Y').date()
+    except (IndexError, KeyError, ValueError): pass
+    if got != d:
+        # On holidays NSE can answer with a web page or with another day's file.
+        print(f'{iso}: answer has {len(R)} price rows dated {got}, starts {t[:60]!r}')
+        if (got and got != d) or d < today():
+            return False
+        raise RuntimeError('the price file is not ready yet')
+    if len(R) < 1000:
+        raise RuntimeError('the price file is incomplete')
     F = B['files']; old = {x[0]: x for x in F['stocks']}; H = {h['s']: h for h in F['hist']}; funds = set(F['market'][0]['funds'])
     known = {n[0] for n in F['names']}; wk = {}
     try:
@@ -119,10 +133,10 @@ def main():
         sys.exit('SITE_PASSWORD needs 10 characters or more.')
     raw = open('data.enc', 'rb').read()
     B = json.loads(gzip.decompress(AESGCM(skey).decrypt(raw[:12], raw[12:], None)))
-    today = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=5, minutes=30)).date()
-    if os.environ.get('TODAY'): today = dt.date.fromisoformat(os.environ['TODAY'])
+    page = open('page.enc', 'rb').read()
+    html = gzip.decompress(AESGCM(skey).decrypt(page[:12], page[12:], None)).decode()
     d = dt.date.fromisoformat(B['last']) + dt.timedelta(days=1); failed = None
-    while d <= today:
+    while d <= today():
         snap = json.dumps(B)
         try: print(d, 'added' if day(B, d) else 'no trading file')
         except Exception as e:
@@ -132,7 +146,7 @@ def main():
     open('data.enc', 'wb').write(iv + ct)
     F = {k + '.json': json.dumps(v, ensure_ascii=False, separators=(',', ':')) for k, v in B['files'].items()}
     ident = os.urandom(8).hex()
-    P = gzip.compress(json.dumps({'id': ident, 'html': B['html'], 'files': F}, ensure_ascii=False).encode(), 9)
+    P = gzip.compress(json.dumps({'id': ident, 'html': html, 'files': F}, ensure_ascii=False).encode(), 9)
     n = 600000; key = hashlib.pbkdf2_hmac('sha256', (user.strip().lower() + '\0' + pw).encode(), base64.b64decode(B['salt']), n)
     iv, ct = seal(key, P); os.makedirs('site', exist_ok=True)
     open('site/index.html', 'w').write(open('login.html').read().replace('__PAYLOAD__', json.dumps({'n': n, 'salt': B['salt'], 'iv': b64(iv), 'd': b64(ct)})))

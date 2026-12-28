@@ -1,6 +1,8 @@
 name: Update prices and publish site
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   schedule:            # UTC. In India: 6:37 pm, 8:07 pm, 9:37 pm on weekdays
     - cron: '7 13 * * 1-5'
     - cron: '37 14 * * 1-5'
