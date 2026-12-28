@@ -34,6 +34,7 @@ jobs:
           SITE_KEY: ${{ secrets.SITE_KEY }}
           SITE_USER: ${{ secrets.SITE_USER }}
           SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: python update.py
       - name: Save the locked data
         run: |

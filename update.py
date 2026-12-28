@@ -143,8 +143,10 @@ def indices(B):
 
 
 def main():
-    skey = base64.b64decode(need('SITE_KEY').strip()); user = need('SITE_USER'); pw = need('SITE_PASSWORD').strip('\r\n')
-    if len(pw) < 10:
+    skey = base64.b64decode(need('SITE_KEY').strip()); cfg = json.load(open('config.json')); accounts = bool(cfg['url'])
+    if accounts: secret = need('SUPABASE_SECRET_KEY').strip()
+    else: user = need('SITE_USER'); pw = need('SITE_PASSWORD').strip('\r\n')
+    if not accounts and len(pw) < 10:
         sys.exit('SITE_PASSWORD needs 10 characters or more.')
     raw = open('data.enc', 'rb').read()
     B = json.loads(gzip.decompress(AESGCM(skey).decrypt(raw[:12], raw[12:], None)))
@@ -163,9 +165,19 @@ def main():
     F = {k + '.json': json.dumps(v, ensure_ascii=False, separators=(',', ':')) for k, v in B['files'].items()}
     ident = os.urandom(8).hex()
     P = gzip.compress(json.dumps({'id': ident, 'html': html, 'files': F}, ensure_ascii=False).encode(), 9)
-    n = 600000; key = hashlib.pbkdf2_hmac('sha256', (user.strip().lower() + '\0' + pw).encode(), base64.b64decode(B['salt']), n)
-    iv, ct = seal(key, P); os.makedirs('site', exist_ok=True)
-    open('site/index.html', 'w').write(open('login.html').read().replace('__PAYLOAD__', json.dumps({'n': n, 'salt': B['salt'], 'iv': b64(iv), 'd': b64(ct)})))
+    os.makedirs('site', exist_ok=True)
+    if accounts:
+        if not cfg['key'].startswith('sb_publishable_') or not secret.startswith('sb_secret_'):
+            sys.exit('config.json needs the sb_publishable_ key and SUPABASE_SECRET_KEY needs the sb_secret_ key.')
+        q = urllib.request.Request(cfg['url'].rstrip('/') + '/storage/v1/object/app/scanner.json.gz', data=P, method='POST', headers={'apikey': secret, 'Content-Type': 'application/octet-stream', 'x-upsert': 'true', 'Cache-Control': 'max-age=60'})
+        try: urllib.request.urlopen(q, timeout=120).read()
+        except urllib.error.HTTPError as e: sys.exit(f'Supabase refused the upload ({e.code}): {e.read()[:300]!r}. Was setup.sql run?')
+        page = open('accounts.html').read().replace('__CONFIG__', json.dumps({'url': cfg['url'].rstrip('/'), 'key': cfg['key']}))
+    else:
+        n = 600000; key = hashlib.pbkdf2_hmac('sha256', (user.strip().lower() + '\0' + pw).encode(), base64.b64decode(B['salt']), n)
+        iv, ct = seal(key, P);
+        page = open('login.html').read().replace('__PAYLOAD__', json.dumps({'n': n, 'salt': B['salt'], 'iv': b64(iv), 'd': b64(ct)}))
+    open('site/index.html', 'w').write(page)
     json.dump({'id': ident, 'asof': B['last']}, open('site/version.json', 'w'))
     print('Site built. Prices as of', B['last'])
     if failed: print(f'::warning::Newer prices could not be loaded: {failed}')
