@@ -142,6 +142,18 @@ def indices(B):
     M['sectors'] = out
 
 
+def codes(B):
+    """Symbol to ISIN, used only by the live price option in the page."""
+    C = json.load(open('isin.json')); C.update(B['files'].get('isin') or {})
+    try:
+        for x in rows(get('/content/equities/EQUITY_L.csv') or 'x'):
+            if len(x.get('ISIN NUMBER', '')) == 12: C[x['SYMBOL']] = x['ISIN NUMBER']
+    except Exception as e:
+        print('ISIN list skipped:', e)
+    B['files']['isin'] = C; have = {x[0] for x in B['files']['stocks']}
+    print('ISIN codes for', len(have & set(C)), 'of', len(have), 'stocks')
+
+
 def main():
     skey = base64.b64decode(need('SITE_KEY').strip()); cfg = json.load(open('config.json')); accounts = bool(cfg['url'])
     if accounts: secret = need('SUPABASE_SECRET_KEY').strip()
@@ -159,7 +171,7 @@ def main():
         except Exception as e:
             failed = e; B = json.loads(snap); break
         d += dt.timedelta(days=1)
-    indices(B)
+    indices(B); codes(B)
     iv, ct = seal(skey, gzip.compress(json.dumps(B, ensure_ascii=False, separators=(',', ':')).encode(), 9))
     open('data.enc', 'wb').write(iv + ct)
     F = {k + '.json': json.dumps(v, ensure_ascii=False, separators=(',', ':')) for k, v in B['files'].items()}
