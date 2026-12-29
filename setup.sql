@@ -18,3 +18,14 @@ drop policy if exists "Own watchlist change" on public.watchlists;
 create policy "Own watchlist read" on public.watchlists for select to authenticated using ((select auth.uid()) = user_id);
 create policy "Own watchlist add" on public.watchlists for insert to authenticated with check ((select auth.uid()) = user_id);
 create policy "Own watchlist change" on public.watchlists for update to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+-- 3. One saved live-price token per user. Each user can see, change and delete only their own.
+create table if not exists public.live_tokens (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  token text not null check (length(token) between 60 and 4000)
+);
+alter table public.live_tokens enable row level security;
+revoke all on public.live_tokens from anon;
+grant select, insert, update, delete on public.live_tokens to authenticated;
+drop policy if exists "Own token only" on public.live_tokens;
+create policy "Own token only" on public.live_tokens for all to authenticated using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
